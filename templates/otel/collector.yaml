@@ -1,0 +1,205 @@
+{{/*
+OpenTelemetry Collector deployment for collecting traces, metrics, and logs.
+Deploys as a plain Deployment + Service + ConfigMap (no operator required).
+Supports exporting to Elasticsearch, Jaeger, or other OTLP-compatible backends.
+*/}}
+{{- if .Values.otelCollector.enabled }}
+---
+# Collector ConfigMap - defines receiver, processor, and exporter pipelines
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-config
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app: otel-collector
+    app.kubernetes.io/component: opentelemetry-collector
+    app.kubernetes.io/part-of: {{ .Values.global.projectName }}
+data:
+  config.yaml: |
+    receivers:
+      # OTLP receiver for gRPC and HTTP
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+
+    processors:
+      # Batch processor for better throughput
+      batch:
+        timeout: 5s
+        send_batch_size: 1000
+
+      # Kubernetes attributes enrichment
+      k8sattributes:
+        auth_type: serviceAccount
+        passthrough: false
+        filter:
+          namespace: {{ .Values.global.namespace }}
+        extract:
+          metadata:
+            - k8s.pod.name
+            - k8s.pod.uid
+            - k8s.deployment.name
+            - k8s.namespace.name
+            - k8s.container.name
+        pod_association:
+          - sources:
+            - from: connection
+
+      # Resource processor for adding custom attributes
+      resource:
+        attributes:
+          - key: deployment.environment
+            value: {{ .Values.global.environment }}
+            action: upsert
+          - key: environment
+            value: {{ .Values.global.environment }}
+            action: upsert
+          - key: service.namespace
+            value: {{ .Values.global.projectName }}
+            action: upsert
+
+    exporters:
+      # Elasticsearch exporter (configure via secrets)
+      elasticsearch:
+        endpoint: ${env:ES_ENDPOINT}
+        api_key: ${env:ES_API_KEY}
+        mapping:
+          mode: otel
+        retry:
+          enabled: true
+          max_retries: 3
+          initial_interval: 100ms
+          max_interval: 1m
+
+      # Debug exporter for troubleshooting
+      debug:
+        verbosity: basic
+
+    service:
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [batch, k8sattributes, resource]
+          exporters: [elasticsearch, debug]
+        metrics:
+          receivers: [otlp]
+          processors: [batch, k8sattributes, resource]
+          exporters: [elasticsearch, debug]
+        logs:
+          receivers: [otlp]
+          processors: [batch, k8sattributes, resource]
+          exporters: [elasticsearch, debug]
+---
+# Collector Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app: otel-collector
+    app.kubernetes.io/component: opentelemetry-collector
+    app.kubernetes.io/part-of: {{ .Values.global.projectName }}
+    {{- with .Values.global.labels }}
+    {{ toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  replicas: {{ .Values.otelCollector.replicas | default 1 }}
+  selector:
+    matchLabels:
+      app: otel-collector
+  template:
+    metadata:
+      labels:
+        app: otel-collector
+        app.kubernetes.io/component: opentelemetry-collector
+        app.kubernetes.io/part-of: {{ .Values.global.projectName }}
+        {{- with .Values.global.labels }}
+        {{ toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: otel-collector
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: collector
+          image: {{ .Values.otelCollector.image.repository }}:{{ .Values.otelCollector.image.tag }}
+          args:
+            - "--config=/etc/otel/config.yaml"
+          env:
+            # Elasticsearch endpoint from secret
+            - name: ES_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: otel-collector-credentials
+                  key: es-endpoint
+                  optional: true
+            - name: ES_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: otel-collector-credentials
+                  key: es-api-key
+                  optional: true
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+              protocol: TCP
+            - name: otlp-http
+              containerPort: 4318
+              protocol: TCP
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otel
+          resources:
+            {{- toYaml .Values.otelCollector.resources | nindent 12 }}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 13133
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 13133
+            initialDelaySeconds: 5
+            periodSeconds: 10
+      volumes:
+        - name: config
+          configMap:
+            name: otel-collector-config
+---
+# Collector Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app: otel-collector
+    app.kubernetes.io/component: opentelemetry-collector
+    app.kubernetes.io/part-of: {{ .Values.global.projectName }}
+spec:
+  selector:
+    app: otel-collector
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+      protocol: TCP
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+      protocol: TCP
+{{- end }}

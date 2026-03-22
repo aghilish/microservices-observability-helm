@@ -1,0 +1,40 @@
+{{/*
+Ingress template for services that require external access.
+Supports TLS termination and custom hostnames.
+*/}}
+{{- if $.Values.ingress.enabled }}
+{{- range $key, $service := .Values.services }}
+{{- if and $service.enabled (hasKey $service "hasRoute") $service.hasRoute }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $service.name }}
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    app: {{ $service.name }}
+    app.kubernetes.io/component: {{ $service.name }}
+    app.kubernetes.io/part-of: {{ $.Values.global.projectName }}
+  annotations:
+    kubernetes.io/ingress.class: {{ $.Values.ingress.className | default "nginx" }}
+spec:
+  {{- if $.Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ $service.name }}{{ $.Values.ingress.hostSuffix }}
+      secretName: {{ $.Values.ingress.tls.secretName | default (printf "%s-tls" $service.name) }}
+  {{- end }}
+  rules:
+    - host: {{ $service.name }}{{ $.Values.ingress.hostSuffix }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $service.name }}
+                port:
+                  number: {{ $service.port }}
+---
+{{- end }}
+{{- end }}
+{{- end }}

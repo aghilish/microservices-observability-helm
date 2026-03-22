@@ -1,0 +1,20 @@
+# Helm
+*.tgz
+charts/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets (never commit these)
+*secret*.yaml
+*credentials*.yaml
+
+# Local values files with sensitive data
+values.*.local.yaml

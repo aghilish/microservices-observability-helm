@@ -1,0 +1,46 @@
+# Local development environment values
+# Usage: helm install myapp . -f values.yaml -f values.local.yaml
+
+global:
+  namespace: local
+  environment: local
+  labels:
+    cluster: "local"
+    stage: "local"
+
+# Disable Prometheus in local development
+prometheus:
+  enabled: false
+
+# OpenTelemetry Collector for local tracing
+otelCollector:
+  enabled: true
+  replicas: 1
+
+# Disable Filebeat in local development
+filebeat:
+  enabled: false
+
+# Disable ingress in local development
+ingress:
+  enabled: false
+
+# Use local/mock images
+services:
+  apiService:
+    enabled: true
+    repository: localhost:5000/myapp/api-service
+    tag: "dev"
+    replicas: 1
+    appsettings:
+      Database:
+        ConnectionString: "Host=localhost;Database=myapp_dev"
+
+  workerService:
+    enabled: true
+    repository: localhost:5000/myapp/worker-service
+    tag: "dev"
+    replicas: 1
+
+  redis:
+    enabled: true

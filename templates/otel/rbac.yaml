@@ -1,0 +1,50 @@
+{{/*
+RBAC resources for OpenTelemetry Collector.
+Required for k8sattributes processor to enrich telemetry with Kubernetes metadata.
+*/}}
+{{- if .Values.otelCollector.enabled }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: otel-collector
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app: otel-collector
+    app.kubernetes.io/component: opentelemetry-collector
+    app.kubernetes.io/part-of: {{ .Values.global.projectName }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: otel-collector
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app: otel-collector
+    app.kubernetes.io/part-of: {{ .Values.global.projectName }}
+rules:
+  # Required for k8sattributes processor
+  - apiGroups: [""]
+    resources: [pods, endpoints]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: otel-collector
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app: otel-collector
+    app.kubernetes.io/part-of: {{ .Values.global.projectName }}
+subjects:
+  - kind: ServiceAccount
+    name: otel-collector
+    namespace: {{ .Values.global.namespace }}
+roleRef:
+  kind: Role
+  name: otel-collector
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}

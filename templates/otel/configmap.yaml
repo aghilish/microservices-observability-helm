@@ -1,0 +1,19 @@
+{{/*
+Alternative OpenTelemetry Collector configurations.
+This file provides additional collector config options that can be enabled via values.
+*/}}
+{{- if and .Values.otelCollector.enabled (hasKey .Values.otelCollector "customConfig") }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-custom-config
+  namespace: {{ .Values.global.namespace }}
+  labels:
+    app: otel-collector
+    app.kubernetes.io/component: opentelemetry-collector
+    app.kubernetes.io/part-of: {{ .Values.global.projectName }}
+data:
+  config.yaml: |
+{{ .Values.otelCollector.customConfig | indent 4 }}
+{{- end }}

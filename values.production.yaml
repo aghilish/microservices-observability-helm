@@ -1,0 +1,93 @@
+# Production environment values
+# Usage: helm install myapp . -f values.yaml -f values.production.yaml
+
+global:
+  namespace: production
+  environment: production
+  labels:
+    cluster: "prod-cluster"
+    stage: "production"
+
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 200m
+      memory: 256Mi
+
+# Enable Prometheus metrics scraping
+prometheus:
+  enabled: true
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8090"
+    prometheus.io/path: "/metrics"
+
+# Production OTel Collector configuration
+otelCollector:
+  enabled: true
+  replicas: 2
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+    requests:
+      cpu: 500m
+      memory: 512Mi
+
+# Enable Filebeat for log shipping to ELK
+filebeat:
+  enabled: true
+
+# Enable ingress for external access
+ingress:
+  enabled: true
+  className: nginx
+  hostSuffix: ".myapp.example.com"
+  tls:
+    enabled: true
+    secretName: myapp-tls
+
+# Production image pull secrets
+image:
+  pullPolicy: IfNotPresent
+  pullSecrets:
+    - name: registry-credentials
+
+# Production service configurations
+services:
+  apiService:
+    enabled: true
+    repository: registry.example.com/myapp/api-service
+    tag: "1.0.0"
+    replicas: 3
+    resources:
+      limits:
+        cpu: 1000m
+        memory: 1Gi
+      requests:
+        cpu: 500m
+        memory: 512Mi
+    appsettings:
+      Serilog:
+        MinimumLevel:
+          Default: "Warning"
+      OpenTelemetry:
+        Sampler:
+          Ratio: 0.01  # Sample 1% of traces in production
+
+  workerService:
+    enabled: true
+    replicas: 2
+    resources:
+      limits:
+        cpu: 500m
+        memory: 512Mi
+
+  redis:
+    enabled: true
+    resources:
+      limits:
+        cpu: 500m
+        memory: 1Gi

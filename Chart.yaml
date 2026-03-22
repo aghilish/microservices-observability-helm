@@ -1,0 +1,19 @@
+apiVersion: v2
+name: microservices-observability
+description: A production-ready Helm chart for multi-service Kubernetes deployments with built-in observability (OpenTelemetry, Prometheus, ELK)
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - microservices
+  - observability
+  - opentelemetry
+  - prometheus
+  - kubernetes
+  - helm
+maintainers:
+  - name: Soheil Aghili
+    url: https://github.com/aghilish
+home: https://github.com/aghilish/microservices-observability-helm
+sources:
+  - https://github.com/aghilish/microservices-observability-helm

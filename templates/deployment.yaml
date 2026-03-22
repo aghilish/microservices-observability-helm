@@ -1,0 +1,186 @@
+{{/*
+Generic Deployment template that iterates over all enabled services.
+Supports:
+- Custom environment variables
+- Volume mounts
+- Prometheus sidecar containers
+- Health checks
+- OpenTelemetry integration
+*/}}
+{{- range $key, $service := .Values.services }}
+{{- if $service.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $service.name }}
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    app: {{ $service.name }}
+    app.kubernetes.io/component: {{ $service.name }}
+    app.kubernetes.io/instance: {{ $service.name }}
+    app.kubernetes.io/name: {{ $service.name }}
+    app.kubernetes.io/part-of: {{ $.Values.global.projectName }}
+    {{- with $.Values.global.labels }}
+    {{ toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  replicas: {{ $service.replicas | default 1 }}
+  selector:
+    matchLabels:
+      app: {{ $service.name }}
+      {{- with $.Values.global.labels }}
+      cluster: {{ .cluster | quote }}
+      stage: {{ .stage | quote }}
+      {{- end }}
+  template:
+    metadata:
+      labels:
+        app: {{ $service.name }}
+        deployment: {{ $service.name }}
+        {{- with $.Values.global.labels }}
+        {{ toYaml . | nindent 8 }}
+        {{- end }}
+      {{- if $.Values.prometheus.enabled }}
+      annotations:
+        {{- toYaml $.Values.prometheus.annotations | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: default
+      {{- with $.Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      restartPolicy: {{ $.Values.image.restartPolicy | default "Always" }}
+      containers:
+        # Main application container
+        - name: {{ $service.name }}
+          image: {{ $service.repository }}:{{ $service.tag }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy | default "Always" }}
+          env:
+            - name: KUBERNETES_CLUSTER_DOMAIN
+              value: cluster.local
+            - name: SERVICE_VERSION
+              value: {{ $service.tag | quote }}
+            - name: ENVIRONMENT
+              value: {{ $.Values.global.environment | quote }}
+            {{- if $.Values.otelCollector.enabled }}
+            # OpenTelemetry environment variables
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://otel-collector:4317"
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+            - name: OTEL_SERVICE_NAME
+              value: {{ $service.name | quote }}
+            - name: TRACING_ENABLED
+              value: "true"
+            {{- end }}
+            {{- if hasKey $service "port" }}
+            - name: PORT
+              value: {{ $service.port | quote }}
+            {{- end }}
+            {{- if hasKey $service "environment" }}
+            {{- toYaml $service.environment | nindent 12 }}
+            {{- end }}
+          {{- if or $service.hasConfigMap (hasKey $service "volumeMounts") }}
+          volumeMounts:
+            {{- if $service.hasConfigMap }}
+            - name: config-volume
+              mountPath: /app/config
+            {{- end }}
+            {{- if hasKey $service "volumeMounts" }}
+            {{- toYaml $service.volumeMounts | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          ports:
+            {{- if $.Values.prometheus.enabled }}
+            - name: metrics
+              containerPort: {{ index $.Values.prometheus.annotations "prometheus.io/port" | default 8090 }}
+              protocol: TCP
+            {{- end }}
+            {{- if hasKey $service "port" }}
+            - name: http
+              containerPort: {{ $service.port }}
+              protocol: TCP
+            {{- end }}
+          {{- if and (hasKey $service "healthCheck") $service.healthCheck.enabled }}
+          livenessProbe:
+            httpGet:
+              path: {{ $service.healthCheck.path | default "/health" }}
+              port: {{ $service.port | default 8080 }}
+            initialDelaySeconds: {{ $service.healthCheck.initialDelaySeconds | default 15 }}
+            periodSeconds: {{ $service.healthCheck.periodSeconds | default 20 }}
+          readinessProbe:
+            httpGet:
+              path: {{ $service.healthCheck.path | default "/health" }}
+              port: {{ $service.port | default 8080 }}
+            initialDelaySeconds: {{ $service.healthCheck.initialDelaySeconds | default 5 }}
+            periodSeconds: {{ $service.healthCheck.periodSeconds | default 10 }}
+          {{- end }}
+          resources:
+            {{- if hasKey $service "resources" }}
+            {{- toYaml $service.resources | nindent 12 }}
+            {{- else }}
+            {{- toYaml $.Values.global.resources | nindent 12 }}
+            {{- end }}
+          {{- if hasKey $service "command" }}
+          command:
+            {{- toYaml $service.command | nindent 12 }}
+          {{- end }}
+
+        {{- /* Optional Prometheus sidecar container */ -}}
+        {{- if and (hasKey $service "prometheusContainer") $.Values.prometheus.enabled }}
+        {{- range $service.prometheusContainer }}
+        - name: {{ .name }}
+          image: {{ .repository }}:{{ .tag }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy | default "Always" }}
+          {{- if hasKey . "args" }}
+          args:
+            {{- toYaml .args | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: metrics
+              containerPort: {{ index $.Values.prometheus.annotations "prometheus.io/port" | default 8090 }}
+              protocol: TCP
+          resources:
+            {{- toYaml $.Values.global.resources | nindent 12 }}
+        {{- end }}
+        {{- end }}
+
+        {{- /* Optional Filebeat sidecar for log shipping */ -}}
+        {{- if and $.Values.filebeat.enabled (hasKey $service "filebeat") $service.filebeat.enabled }}
+        - name: filebeat
+          image: {{ $.Values.filebeat.image.repository }}:{{ $.Values.filebeat.image.tag }}
+          args:
+            - "-c"
+            - "/etc/filebeat/filebeat.yml"
+            - "-e"
+          volumeMounts:
+            - name: filebeat-config
+              mountPath: /etc/filebeat
+            - name: shared-logs
+              mountPath: /var/log/app
+          resources:
+            {{- toYaml $.Values.filebeat.resources | nindent 12 }}
+        {{- end }}
+
+      {{- if or $service.hasConfigMap (hasKey $service "volumes") $.Values.filebeat.enabled }}
+      volumes:
+        {{- if $service.hasConfigMap }}
+        - name: config-volume
+          configMap:
+            name: {{ $service.name }}-config
+        {{- end }}
+        {{- if and $.Values.filebeat.enabled (hasKey $service "filebeat") $service.filebeat.enabled }}
+        - name: filebeat-config
+          configMap:
+            name: {{ $service.name }}-filebeat-config
+        - name: shared-logs
+          emptyDir: {}
+        {{- end }}
+        {{- if hasKey $service "volumes" }}
+        {{- toYaml $service.volumes | nindent 8 }}
+        {{- end }}
+      {{- end }}
+---
+{{- end }}
+{{- end }}

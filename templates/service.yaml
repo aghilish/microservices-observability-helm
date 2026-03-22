@@ -1,0 +1,45 @@
+{{/*
+Service template that creates Kubernetes Services for enabled services.
+Includes Prometheus annotations for metrics discovery.
+*/}}
+{{- range $key, $service := .Values.services }}
+{{- if and $service.enabled (or $.Values.prometheus.enabled (hasKey $service "port")) }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $service.name }}
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    app: {{ $service.name }}
+    app.kubernetes.io/component: {{ $service.name }}
+    app.kubernetes.io/instance: {{ $service.name }}
+    app.kubernetes.io/name: {{ $service.name }}
+    app.kubernetes.io/part-of: {{ $.Values.global.projectName }}
+    {{- with $.Values.global.labels }}
+    {{ toYaml . | nindent 4 }}
+    {{- end }}
+  {{- if $.Values.prometheus.enabled }}
+  annotations:
+    {{- toYaml $.Values.prometheus.annotations | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  selector:
+    app: {{ $service.name }}
+    deployment: {{ $service.name }}
+  ports:
+    {{- if $.Values.prometheus.enabled }}
+    - name: metrics
+      port: {{ index $.Values.prometheus.annotations "prometheus.io/port" | default 8090 }}
+      protocol: TCP
+      targetPort: {{ index $.Values.prometheus.annotations "prometheus.io/port" | default 8090 }}
+    {{- end }}
+    {{- if hasKey $service "port" }}
+    - name: http
+      port: {{ $service.port }}
+      protocol: TCP
+      targetPort: {{ $service.port }}
+    {{- end }}
+---
+{{- end }}
+{{- end }}

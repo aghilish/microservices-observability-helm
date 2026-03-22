@@ -1,0 +1,188 @@
+# Default values for microservices-observability
+# This is a YAML-formatted file.
+
+global:
+  namespace: default
+  environment: development
+  projectName: "MyApp"
+  nameOverride: "app"
+  fullnameOverride: ""
+
+  # Custom labels for all resources
+  labels:
+    cluster: "dev-cluster"
+    stage: "dev"
+
+  # Default resource limits for all services
+  resources:
+    limits:
+      cpu: 200m
+      memory: 256Mi
+    requests:
+      cpu: 100m
+      memory: 128Mi
+
+  # Global application settings (injected into ConfigMaps)
+  appsettings:
+    logLevel: "Information"
+
+# Prometheus metrics configuration
+prometheus:
+  enabled: true
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8090"
+    prometheus.io/path: "/metrics"
+
+# OpenTelemetry Collector configuration
+otelCollector:
+  enabled: true
+  replicas: 1
+  image:
+    repository: docker.elastic.co/elastic-agent/elastic-agent
+    tag: "9.0.0"
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 100m
+      memory: 256Mi
+
+# Optional Filebeat sidecar configuration for ELK integration
+filebeat:
+  enabled: false
+  image:
+    repository: docker.elastic.co/beats/filebeat
+    tag: "8.17.0"
+  resources:
+    limits:
+      cpu: 100m
+      memory: 128Mi
+    requests:
+      cpu: 50m
+      memory: 64Mi
+
+# Ingress configuration
+ingress:
+  enabled: false
+  className: nginx
+  hostSuffix: ".example.com"
+  tls:
+    enabled: false
+    secretName: ""
+
+# Container image defaults
+image:
+  pullPolicy: Always
+  pullSecrets: []
+  restartPolicy: Always
+
+# Define your services here
+# Each service will generate Deployment, Service, and optional ConfigMap
+services:
+  # Example API service
+  apiService:
+    name: api-service
+    enabled: true
+    repository: registry.example.com/myapp/api-service
+    tag: "1.0.0"
+    replicas: 2
+    port: 8080
+    hasRoute: true
+    hasConfigMap: true
+
+    # Health check configuration
+    healthCheck:
+      enabled: true
+      path: /health
+      initialDelaySeconds: 10
+      periodSeconds: 15
+
+    # Service-specific resource overrides (optional)
+    resources:
+      limits:
+        cpu: 500m
+        memory: 512Mi
+      requests:
+        cpu: 200m
+        memory: 256Mi
+
+    # Application configuration (becomes ConfigMap)
+    appsettings:
+      # Logging configuration (Serilog format)
+      Serilog:
+        MinimumLevel:
+          Default: "Information"
+          Override:
+            Microsoft: "Warning"
+        WriteTo:
+          - Name: "Console"
+            Args:
+              formatter: "Serilog.Formatting.Compact.CompactJsonFormatter, Serilog.Formatting.Compact"
+          - Name: "OpenTelemetry"
+            Args:
+              endpoint: "http://otel-collector:4318/v1/logs"
+              protocol: "HttpProtobuf"
+
+      # OpenTelemetry configuration
+      OpenTelemetry:
+        Exporter: "otlp"
+        Otlp:
+          Endpoint: "${OTEL_EXPORTER_OTLP_ENDPOINT}"
+          Protocol: "grpc"
+        Sampler:
+          Type: "TraceIdRatioBased"
+          Ratio: 0.1
+
+      # Custom service settings
+      Database:
+        ConnectionString: "${DATABASE_URL}"
+        MaxPoolSize: 100
+
+  # Example worker service
+  workerService:
+    name: worker-service
+    enabled: true
+    repository: registry.example.com/myapp/worker-service
+    tag: "1.0.0"
+    replicas: 1
+    hasRoute: false
+    hasConfigMap: true
+
+    appsettings:
+      Serilog:
+        MinimumLevel:
+          Default: "Information"
+      OpenTelemetry:
+        Exporter: "otlp"
+      Queue:
+        ConnectionString: "${QUEUE_URL}"
+        ConcurrentConsumers: 5
+
+  # Example Redis cache
+  redis:
+    name: redis
+    enabled: true
+    repository: redis
+    tag: "7-alpine"
+    replicas: 1
+    port: 6379
+    hasRoute: false
+    hasConfigMap: false
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+    resources:
+      limits:
+        cpu: 200m
+        memory: 256Mi
+
+# Persistent Volume Claims (optional)
+persistentVolumeClaims: []
+  # - name: data-storage
+  #   storage: 10Gi
+  #   storageClassName: standard
+  #   accessModes:
+  #     - ReadWriteOnce

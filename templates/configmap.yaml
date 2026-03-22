@@ -1,0 +1,44 @@
+{{/*
+ConfigMap template that generates application configuration for each service.
+Supports JSON-based appsettings configuration with Serilog logging.
+*/}}
+{{- range $key, $service := .Values.services }}
+{{- if and $service.hasConfigMap $service.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $service.name }}-config
+  namespace: {{ $.Values.global.namespace }}
+  labels:
+    app: {{ $service.name }}
+    app.kubernetes.io/component: {{ $service.name }}
+    app.kubernetes.io/part-of: {{ $.Values.global.projectName }}
+data:
+  {{- if hasKey $service "appsettings" }}
+  appsettings.json: |
+    {
+      {{- if hasKey $service.appsettings "Serilog" }}
+      "Serilog": {{ toJson $service.appsettings.Serilog }},
+      {{- else }}
+      "Logging": {
+        "LogLevel": {
+          "Default": "{{ $.Values.global.appsettings.logLevel }}",
+          "Microsoft": "Warning"
+        }
+      },
+      {{- end }}
+      "AllowedHosts": "*",
+      "AppConfiguration": {
+        "ServiceName": "{{ $service.name }}",
+        "Environment": "{{ $.Values.global.environment }}"
+        {{- $appsettingsWithoutSerilog := omit $service.appsettings "Serilog" }}
+        {{- $appsettings := toPrettyJson $appsettingsWithoutSerilog | trim | trimPrefix "{" | trimSuffix "}" }}
+        {{- if $appsettings }},
+        {{ $appsettings | nindent 8 }}
+        {{- end }}
+      }
+    }
+  {{- end }}
+---
+{{- end }}
+{{- end }}
